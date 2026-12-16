@@ -1,0 +1,136 @@
+name: Release
+
+# A tag v<version> on main whose version is the one in VERSION becomes a GitHub release with the jars attached, the
+# same version in GitHub Packages (with this run's own token) and on Maven Central as
+# earth.exponential:exponentialcms-client-java (through the Central Portal, signed).
+# A published version is never changed or replaced; the next fix is the next version (0.0.9, 0.0.10).
+#
+# Maven Central needs the namespace earth.exponential verified in the Central Portal (the repository variable
+# MAVEN_CENTRAL_NAMESPACE_VERIFIED is true) and these repository secrets; without them that job says so and does
+# nothing:
+#   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD  a user token of central.sonatype.com
+#   SIGNING_KEY, SIGNING_KEY_PASSWORD               the ASCII-armored private GPG key the artifacts are signed with
+
+on:
+  push:
+    tags: ['v*']
+  # A tag whose push started no run, or Maven Central after the secrets were added: run it by hand
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The existing tag v<version> to release'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  github:
+    name: GitHub release and GitHub Packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: The tag being released
+        run: echo "TAG=${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_ENV"
+      - name: The tag is on main and is the version of VERSION
+        run: |
+          version=$(cat VERSION)
+          if [ "$TAG" != "v$version" ]; then echo "::error::the tag $TAG is not v$version"; exit 1; fi
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "$(git rev-parse HEAD)" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          server-id: github
+          server-username: GITHUB_ACTOR
+          server-password: GITHUB_TOKEN
+      - name: Build, test and assemble the jars
+        run: |
+          mvn -B -ntp verify
+          mkdir -p dist
+          cp target/exponentialcms-client-java-$VERSION.jar target/exponentialcms-client-java-$VERSION-sources.jar \
+             target/exponentialcms-client-java-$VERSION-javadoc.jar dist/
+          cp pom.xml dist/exponentialcms-client-java-$VERSION.pom
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -l dist
+      - name: GitHub release with the jars
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "the release $TAG exists; it is never changed"; exit 0; fi
+          notes=$(awk "/^## $VERSION\$/{f=1;next} /^## /{f=0} f" CHANGELOG.md)
+          gh release create "$TAG" --title "$TAG" --notes "$notes" dist/*
+      - name: GitHub Packages (maven.pkg.github.com), never a version that is there already
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          mvn -B -ntp -P github deploy -DskipTests 2>&1 | tee "$RUNNER_TEMP/gpr.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            if grep -q 'status code: 409\|409 Conflict' "$RUNNER_TEMP/gpr.log"; then echo "exponentialcms-client-java $VERSION is in GitHub Packages already"; exit 0; fi
+            exit "$rc"
+          fi
+          echo "PASS earth.exponential:exponentialcms-client-java:$VERSION in GitHub Packages"
+
+  maven-central:
+    name: Maven Central
+    needs: github
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+      MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+      MAVEN_GPG_PASSPHRASE: ${{ secrets.SIGNING_KEY_PASSWORD }}
+      HAS_SIGNING_KEY: ${{ secrets.SIGNING_KEY != '' }}
+    steps:
+      - name: The Central Portal secrets are there
+        run: |
+          if [ "${{ vars.MAVEN_CENTRAL_NAMESPACE_VERIFIED }}" != "true" ]; then
+            echo "::notice::Maven Central skipped: the namespace earth.exponential is not verified yet (OWNER-CHECKLIST.md, then the variable MAVEN_CENTRAL_NAMESPACE_VERIFIED=true)"
+            echo "SKIP=1" >> "$GITHUB_ENV"
+          elif [ -z "$MAVEN_CENTRAL_USERNAME" ] || [ "$HAS_SIGNING_KEY" != "true" ]; then
+            echo "::notice::Maven Central skipped: the secrets MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD, SIGNING_KEY and SIGNING_KEY_PASSWORD are not set (OWNER-CHECKLIST.md)"
+            echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
+      - if: env.SKIP != '1'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - if: env.SKIP != '1'
+        name: Never a version that is on Maven Central already
+        run: |
+          version=$(cat VERSION)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if curl -fsS -o /dev/null "https://repo1.maven.org/maven2/earth/exponential/exponentialcms-client-java/$version/exponentialcms-client-java-$version.pom"; then
+            echo "earth.exponential:exponentialcms-client-java:$version is on Maven Central already"; echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
+      - if: env.SKIP != '1'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          server-id: central
+          server-username: MAVEN_CENTRAL_USERNAME
+          server-password: MAVEN_CENTRAL_PASSWORD
+          gpg-private-key: ${{ secrets.SIGNING_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      - if: env.SKIP != '1'
+        name: Upload, sign and publish through the Central Portal
+        run: mvn -B -ntp -P sign,central deploy -DskipTests

@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The contract in schema/ is valid OpenAPI 3.1 and the generated client is what it generates.
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openapi-spec-validator==0.7.2
+      - run: python3 scripts/validate.py
+      - run: python3 scripts/generate.py
+      - name: The generated client is current
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then git status --short | head -40; git diff | head -80; echo "::error::run python3 scripts/generate.py and commit the result"; exit 1; fi
+      - name: The pom carries the version of VERSION
+        run: |
+          version=$(cat VERSION)
+          pom=$(python3 -c 'import xml.etree.ElementTree as E; n={"m":"http://maven.apache.org/POM/4.0.0"}; print(E.parse("pom.xml").getroot().find("m:version", n).text)')
+          [ "$pom" = "$version" ] || { echo "::error::pom.xml has $pom, VERSION has $version"; exit 1; }
+          echo "PASS $version"
+
+  # JUnit 5 against the JDK's own HTTP server on every supported Java; the jar is built for Java 11 (--release 11).
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["11", "17", "21", "25"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Build and test
+        run: mvn -B -ntp verify -Dmaven.javadoc.skip=${{ matrix.java != '21' }}
+      - name: The jar is Java 11 bytecode with the module earth.exponential.client
+        run: |
+          jar=target/exponentialcms-client-java-$(cat VERSION).jar
+          jar --describe-module --file "$jar" | tee "$RUNNER_TEMP/module.txt"
+          grep -q '^earth.exponential.client' "$RUNNER_TEMP/module.txt"
+          unzip -p "$jar" earth/exponential/client/ExponentialClient.class | od -An -tu1 -j6 -N2 | tr -s ' ' | grep -qx ' 0 55' || { echo "::error::not Java 11 bytecode"; exit 1; }
+          echo "PASS"
+      - name: A modular application uses the client on the module path
+        run: |
+          mvn -B -ntp -q dependency:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/modules
+          cp target/exponentialcms-client-java-$(cat VERSION).jar target/modules/
+          javac --module-path target/modules -d target/smoke ci/module-smoke/module-info.java ci/module-smoke/smoke/Main.java
+          java --module-path target/modules:target/smoke --module smoke/smoke.Main src/test/resources/fixtures
+
+  # What deploy -P sign,central would upload to the Central Portal, built and checked with a throwaway key: every
+  # artifact signed and with checksums, sources and javadoc there, the pom complete. Nothing is uploaded.
+  central-bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          server-id: central
+          server-username: CENTRAL_USER
+          server-password: CENTRAL_PASSWORD
+      - name: A throwaway signing key
+        run: |
+          gpg --batch --passphrase '' --quick-gen-key 'CI bundle check <ci@example.invalid>' ed25519 sign 1d
+      - name: Build the bundle
+        env:
+          CENTRAL_USER: unused
+          CENTRAL_PASSWORD: unused
+          MAVEN_GPG_PASSPHRASE: ""
+        run: mvn -B -ntp -P sign,central deploy -DskipTests -Dcentral.skipPublishing=true
+      - name: The bundle has everything Maven Central requires
+        run: |
+          bundle=$(find target/central-publishing -name '*.zip' | head -1)
+          [ -n "$bundle" ] || { echo "::error::no bundle"; exit 1; }
+          unzip -l "$bundle" | tee "$RUNNER_TEMP/bundle.txt"
+          v=$(cat VERSION)
+          dir=earth/exponential/exponentialcms-client-java/$v
+          for f in exponentialcms-client-java-$v.jar exponentialcms-client-java-$v-sources.jar exponentialcms-client-java-$v-javadoc.jar exponentialcms-client-java-$v.pom; do
+            for ext in "" .asc .md5 .sha1; do
+              grep -q " $dir/$f$ext\$" "$RUNNER_TEMP/bundle.txt" || { echo "::error::missing $dir/$f$ext"; exit 1; }
+            done
+          done
+          echo "PASS the bundle"
