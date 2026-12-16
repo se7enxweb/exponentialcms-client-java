@@ -153,6 +153,19 @@
                     </compilerArgs>
                     <showWarnings>true</showWarnings>
                 </configuration>
+                <executions>
+                    <execution>
+                        <!-- the tests are compiled into the module; the mock server is the JDK's (jdk.httpserver) -->
+                        <id>default-testCompile</id>
+                        <configuration>
+                            <compilerArgs>
+                                <arg>-Xlint:all,-exports,-processing</arg>
+                                <arg>--add-modules=jdk.httpserver</arg>
+                                <arg>--add-reads=earth.exponential.client=jdk.httpserver</arg>
+                            </compilerArgs>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
