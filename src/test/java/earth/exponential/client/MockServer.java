@@ -27,11 +27,13 @@ final class MockServer implements AutoCloseable {
         final String method;
         final String pathAndQuery;
         final Map<String, String> headers;
+        final String body;
 
-        Recorded(String method, String pathAndQuery, Map<String, String> headers) {
+        Recorded(String method, String pathAndQuery, Map<String, String> headers, String body) {
             this.method = method;
             this.pathAndQuery = pathAndQuery;
             this.headers = headers;
+            this.body = body;
         }
 
         String header(String name) {
@@ -104,7 +106,11 @@ final class MockServer implements AutoCloseable {
         String key = uri.replaceFirst("^/api/content/v1", "") + (query == null ? "" : "?" + query);
         Map<String, String> headers = new LinkedHashMap<>();
         exchange.getRequestHeaders().forEach((k, v) -> headers.put(k, String.join(",", v)));
-        requests.add(new Recorded(exchange.getRequestMethod(), key, headers));
+        String body;
+        try (InputStream in = exchange.getRequestBody()) {
+            body = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        requests.add(new Recorded(exchange.getRequestMethod(), key, headers, body));
         Answer answer = answers.get(key);
         if (answer == null) {
             answer = new Answer(404, "application/problem+json", ("{\"type\":\"about:blank\",\"title\":\"Not found\","

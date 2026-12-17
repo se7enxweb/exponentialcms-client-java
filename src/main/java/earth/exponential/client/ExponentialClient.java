@@ -6,12 +6,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import earth.exponential.client.api.Apis;
 import earth.exponential.client.api.ClassesApi;
 import earth.exponential.client.api.ContentApi;
 import earth.exponential.client.api.Contract;
 import earth.exponential.client.api.ContractApi;
 import earth.exponential.client.api.GetContentParams;
 import earth.exponential.client.api.ListChildrenParams;
+import earth.exponential.client.api.ResolvePathParams;
 import earth.exponential.client.api.SearchParams;
 import earth.exponential.client.internal.Transport;
 import earth.exponential.client.model.Content;
@@ -48,8 +50,9 @@ import java.util.stream.StreamSupport;
  *
  * <p>Every operation is synchronous (it throws) and asynchronous ({@code ...Async}: a {@link CompletableFuture}
  * that completes exceptionally). The generated operations, with every parameter of the contract and the whole
- * answer ({@code ...WithResponse}: status, ETag, schema hash, cache tags), are {@link #contentApi()},
- * {@link #contractApi()} and {@link #classesApi()}.</p>
+ * answer ({@code ...WithResponse}: status, ETag, schema hash, cache tags), are {@link #apis()}, one class per
+ * tag of the contract (GET, POST, PUT, PATCH and DELETE, with a typed JSON body), and for short
+ * {@link #contentApi()}, {@link #contractApi()} and {@link #classesApi()}.</p>
  *
  * <p>An answer with a problem throws a subclass of {@link ExponentialProblemException}
  * ({@link earth.exponential.client.error.NotFoundException}, {@link earth.exponential.client.error.TooManyRequestsException}
@@ -61,6 +64,7 @@ public final class ExponentialClient {
 
     private final String baseUrl;
     private final ObjectMapper mapper;
+    private final Apis apis;
     private final ContentApi contentApi;
     private final ContractApi contractApi;
     private final ClassesApi classesApi;
@@ -76,9 +80,10 @@ public final class ExponentialClient {
         Map<String, String> headers = new LinkedHashMap<>(builder.headers);
         headers.putIfAbsent("User-Agent", "exponentialcms-client-java/" + Contract.CLIENT_VERSION);
         Transport transport = new Transport(baseUrl, http, mapper, builder.token, builder.timeout, headers);
-        this.contentApi = new ContentApi(transport);
-        this.contractApi = new ContractApi(transport);
-        this.classesApi = new ClassesApi(transport);
+        this.apis = new Apis(transport);
+        this.contentApi = apis.content();
+        this.contractApi = apis.contract();
+        this.classesApi = apis.classes();
     }
 
     /**
@@ -134,6 +139,16 @@ public final class ExponentialClient {
      */
     public String baseUrl() {
         return baseUrl;
+    }
+
+    /**
+     * The generated operations of every tag of the contract: {@code apis().editorial()}, {@code apis().media()},
+     * {@code apis().access()} ...
+     *
+     * @return the operations
+     */
+    public Apis apis() {
+        return apis;
     }
 
     /**
@@ -265,13 +280,20 @@ public final class ExponentialClient {
     }
 
     /**
-     * The content at a URL path of the site, e.g. {@code /About-us} (GET /resolve).
+     * The content at a URL path of the site, e.g. {@code /About-us} (GET /resolve). The address is sent as
+     * {@code urlAlias} and as the deprecated {@code path}: current kernels take {@code urlAlias}, older ones
+     * require {@code path}.
      *
      * @param path the URL alias; {@code /} is the root of the siteaccess
      * @return the content
      */
     public Content resolve(String path) {
-        return contentApi.resolvePath(path);
+        return contentApi.resolvePath(resolveParams(path));
+    }
+
+    private static ResolvePathParams resolveParams(String path) {
+        Objects.requireNonNull(path, "path");
+        return new ResolvePathParams().urlAlias(path).path(path);
     }
 
     /**
@@ -372,7 +394,7 @@ public final class ExponentialClient {
      * @return the content, later
      */
     public CompletableFuture<Content> resolveAsync(String path) {
-        return contentApi.resolvePathAsync(path);
+        return contentApi.resolvePathAsync(resolveParams(path));
     }
 
     /**

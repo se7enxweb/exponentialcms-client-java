@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later
 package earth.exponential.client.internal;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import earth.exponential.client.ExponentialApiException;
@@ -106,9 +107,21 @@ public final class Transport {
     }
 
     private HttpRequest build(ApiRequest request) {
+        HttpRequest.BodyPublisher publisher = HttpRequest.BodyPublishers.noBody();
+        if (request.body() != null) {
+            try {
+                publisher = HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(request.body()));
+            } catch (JsonProcessingException e) {
+                throw new ExponentialApiException(request.method() + " " + request.pathAndQuery()
+                        + ": the body cannot be written as JSON: " + e.getOriginalMessage(), e);
+            }
+        }
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + request.pathAndQuery()))
-                .method(request.method(), HttpRequest.BodyPublishers.noBody())
+                .method(request.method(), publisher)
                 .header("Accept", ACCEPT);
+        if (request.body() != null) {
+            builder.header("Content-Type", "application/json");
+        }
         if (timeout != null) {
             builder.timeout(timeout);
         }

@@ -4,6 +4,7 @@ package earth.exponential.client.internal;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,7 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * One request of an operation: method, path template, parameters. Built by the generated operations; not part of
+ * One request of an operation: method, path template, parameters and the JSON body. Built by the generated operations; not part of
  * the API (the package is not exported by the module).
  */
 public final class ApiRequest {
@@ -21,6 +22,7 @@ public final class ApiRequest {
     private final Map<String, String> pathParams = new LinkedHashMap<>();
     private final List<String[]> query = new ArrayList<>();
     private final Map<String, String> headers = new LinkedHashMap<>();
+    private Object body;
 
     /**
      * A request.
@@ -46,17 +48,47 @@ public final class ApiRequest {
     }
 
     /**
-     * Adds a query parameter; {@code null} is left out.
+     * Adds a query parameter; {@code null} is left out. A list is sent comma separated (style form, explode
+     * false): {@code functions=content/read,content/edit}.
      *
      * @param name the name
      * @param value the value, or {@code null}
      * @return this request
      */
     public ApiRequest query(String name, Object value) {
-        if (value != null) {
+        if (value instanceof Collection) {
+            StringBuilder joined = new StringBuilder();
+            for (Object item : (Collection<?>) value) {
+                if (joined.length() > 0) {
+                    joined.append(',');
+                }
+                joined.append(item);
+            }
+            query.add(new String[] {name, joined.toString()});
+        } else if (value != null) {
             query.add(new String[] {name, String.valueOf(value)});
         }
         return this;
+    }
+
+    /**
+     * Sets the request body, sent as JSON ({@code application/json}); {@code null} sends none.
+     *
+     * @param body the value to write as JSON, or {@code null}
+     * @return this request
+     */
+    public ApiRequest body(Object body) {
+        this.body = body;
+        return this;
+    }
+
+    /**
+     * The request body.
+     *
+     * @return the value to write as JSON, or {@code null} for none
+     */
+    public Object body() {
+        return body;
     }
 
     /**
