@@ -149,7 +149,7 @@
                 <configuration>
                     <release>11</release>
                     <compilerArgs>
-                        <arg>-Xlint:all,-exports,-processing</arg>
+                        <arg>-Xlint:all,-exports,-processing,-requires-automatic,-requires-transitive-automatic</arg>
                     </compilerArgs>
                     <showWarnings>true</showWarnings>
                 </configuration>
@@ -159,7 +159,7 @@
                         <id>default-testCompile</id>
                         <configuration>
                             <compilerArgs>
-                                <arg>-Xlint:all,-exports,-processing</arg>
+                                <arg>-Xlint:all,-exports,-processing,-requires-automatic,-requires-transitive-automatic</arg>
                                 <arg>--add-modules=jdk.httpserver</arg>
                                 <arg>--add-reads=earth.exponential.client=jdk.httpserver</arg>
                             </compilerArgs>

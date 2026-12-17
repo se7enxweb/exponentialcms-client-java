@@ -6,6 +6,9 @@
  */
 module earth.exponential.client {
     requires transitive java.net.http;
+    // named explicitly: on some JDKs Jackson's jars are automatic modules, which do not pass their own requires on
+    requires transitive com.fasterxml.jackson.annotation;
+    requires transitive com.fasterxml.jackson.core;
     requires transitive com.fasterxml.jackson.databind;
     requires com.fasterxml.jackson.datatype.jsr310;
 
