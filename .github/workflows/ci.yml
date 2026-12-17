@@ -90,16 +90,23 @@ jobs:
           set -o pipefail
           mvn -B -ntp -P sign,central deploy -DskipTests -Dcentral.skipPublishing=true 2>&1 | tee "$RUNNER_TEMP/build.log" || {
             grep -E '^\[ERROR\]' "$RUNNER_TEMP/build.log" | head -25 | sed 's/^/::error::/'; exit 1; }
-      - name: The bundle has everything Maven Central requires
+      - name: Every artifact is there and signed, and the pom has what Maven Central requires
         run: |
-          bundle=$(find target/central-publishing -name '*.zip' | head -1)
-          [ -n "$bundle" ] || { echo "::error::no bundle"; exit 1; }
-          unzip -l "$bundle" | tee "$RUNNER_TEMP/bundle.txt"
           v=$(cat VERSION)
-          dir=earth/exponential/exponentialcms-client-java/$v
-          for f in exponentialcms-client-java-$v.jar exponentialcms-client-java-$v-sources.jar exponentialcms-client-java-$v-javadoc.jar exponentialcms-client-java-$v.pom; do
-            for ext in "" .asc .md5 .sha1; do
-              grep -q " $dir/$f$ext\$" "$RUNNER_TEMP/bundle.txt" || { echo "::error::missing $dir/$f$ext"; exit 1; }
-            done
+          for f in jar sources.jar javadoc.jar; do
+            path=target/exponentialcms-client-java-$v.$f
+            [ "$f" != jar ] && path=target/exponentialcms-client-java-$v-$f
+            gpg --verify "$path.asc" "$path" || { echo "::error::$path is missing or not signed"; ls target; exit 1; }
           done
-          echo "PASS the bundle"
+          gpg --verify "target/exponentialcms-client-java-$v.pom.asc" pom.xml || { echo "::error::the pom is not signed"; exit 1; }
+          python3 - <<'PY'
+          import xml.etree.ElementTree as E, sys
+          n = {"m": "http://maven.apache.org/POM/4.0.0"}
+          r = E.parse("pom.xml").getroot()
+          need = ["m:name", "m:description", "m:url", "m:licenses/m:license/m:name", "m:developers/m:developer/m:name", "m:scm/m:url", "m:scm/m:connection"]
+          missing = [x for x in need if r.find(x, n) is None or not (r.find(x, n).text or "").strip()]
+          if missing:
+              print("::error::the pom lacks " + ", ".join(missing)); sys.exit(1)
+          print("PASS the pom has " + ", ".join(need))
+          PY
+          echo "PASS jar, sources, javadoc and pom signed"
