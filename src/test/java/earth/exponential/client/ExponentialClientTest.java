@@ -10,13 +10,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import earth.exponential.client.api.Contract;
+import earth.exponential.client.error.ForbiddenException;
 import earth.exponential.client.api.GetContentParams;
 import earth.exponential.client.api.ListChildrenParams;
 import earth.exponential.client.api.SearchParams;
 import earth.exponential.client.error.NotFoundException;
 import earth.exponential.client.error.TooManyRequestsException;
 import earth.exponential.client.error.UnauthorizedException;
+import earth.exponential.client.model.AccessChecks;
 import earth.exponential.client.model.Content;
+import earth.exponential.client.model.EditorialApprovalCommentRequest;
+import earth.exponential.client.model.EditorialInboxItem;
 import earth.exponential.client.model.ContentPage;
 import earth.exponential.client.model.Order;
 import earth.exponential.client.model.ProblemCode;
@@ -115,12 +119,62 @@ class ExponentialClientTest {
 
     @Test
     void encodesThePathAndTheQuery() {
-        server.json("/resolve?path=%2FAbout%20us", "content.json");
+        server.json("/resolve?urlAlias=%2FAbout%20us&path=%2FAbout%20us", "content.json");
         server.json("/content/remote/a%2Fb%20c", "content.json");
         server.json("/search?q=team%20work&class=article&parentLocationId=2", "children.json");
         assertEquals(57, client.resolve("/About us").id());
         assertEquals(57, client.contentByRemoteId("a/b c").id());
         assertEquals(3, client.search("team work", new SearchParams().classes("article").parentLocationId(2)).total());
+    }
+
+    @Test
+    void resolvesAsynchronouslyWithBothParameters() throws Exception {
+        server.json("/resolve?urlAlias=%2F&path=%2F", "content.json");
+        assertEquals(57, client.resolveAsync("/").get().id());
+        assertEquals("GET", server.requests.get(0).method);
+    }
+
+    @Test
+    void postsATypedJsonBody() {
+        server.answer("/editorial/approvals/12/comments", 200, "application/json", "{\"id\":12}", Map.of());
+        EditorialInboxItem item = client.apis().editorial()
+                .editorialApprovalComment(12, new EditorialApprovalCommentRequest("Looks \"good\""));
+        assertNotNull(item);
+        MockServer.Recorded request = server.requests.get(0);
+        assertEquals("POST", request.method);
+        assertEquals("application/json", request.header("Content-Type"));
+        assertEquals("{\"text\":\"Looks \\\"good\\\"\"}", request.body);
+    }
+
+    @Test
+    void anOptionalBodyLeftOutSendsNone() {
+        server.answer("/editorial/approvals/12/approve", 200, "application/json", "{\"id\":12}", Map.of());
+        client.apis().editorial().editorialApprovalApprove(12, null);
+        MockServer.Recorded request = server.requests.get(0);
+        assertEquals("POST", request.method);
+        assertNull(request.header("Content-Type"));
+        assertEquals("", request.body);
+    }
+
+    @Test
+    void aForbiddenPostIsATypedProblem() {
+        server.answer("/editorial/approvals/12/comments", 403, "application/problem+json",
+                "{\"type\":\"about:blank\",\"title\":\"Forbidden\",\"status\":403,\"code\":\"forbidden\","
+                        + "\"detail\":\"Not a participant.\",\"requestId\":\"req-1\"}", Map.of());
+        ForbiddenException e = assertThrows(ForbiddenException.class, () -> client.apis().editorial()
+                .editorialApprovalComment(12, new EditorialApprovalCommentRequest("x")));
+        assertEquals(403, e.status());
+        assertEquals(ProblemCode.FORBIDDEN, e.problemCode());
+        assertEquals("Not a participant.", e.detail());
+        assertEquals("req-1", e.requestId());
+    }
+
+    @Test
+    void sendsAListParameterCommaSeparated() {
+        server.answer("/access/check?functions=content%2Fread%2Ccontent%2Fedit", 200, "application/json", "{}", Map.of());
+        AccessChecks checks = client.apis().access().accessCheck(List.of("content/read", "content/edit"));
+        assertNotNull(checks);
+        assertEquals("GET", server.requests.get(0).method);
     }
 
     @Test

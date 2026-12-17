@@ -1,9 +1,11 @@
 # exponentialcms-client-java
 
 The Java client of the [Exponential](https://github.com/se7enxweb/exponential) content REST API (`/api/content/v1`),
-generated from the kernel's headless contract: the OpenAPI 3.1 document every installation serves at
-`/api/openapi.json` and the kernel keeps as `share/api/exponential-core.openapi.json` (copied to `schema/`, with its
-source commit and schema hash in `schema/SOURCE.json`).
+generated from the kernel's extended headless contract: the OpenAPI 3.1 document of every kernel feature set, which
+the kernel keeps as `share/api/exponential-extended.openapi.json` (copied to `schema/`, with its source commit and
+schema hash in `schema/SOURCE.json`). `CONTRACT=core` generates from the core document
+(`share/api/exponential-core.openapi.json`) instead: `CONTRACT=core scripts/sync-contract.sh && CONTRACT=core python3
+scripts/generate.py`.
 
 Pure Java: Java 11 or later, `java.net.http.HttpClient` from the JDK, Jackson for JSON, no Kotlin or other runtime.
 The value types (`earth.exponential.client.model`), the operations (`earth.exponential.client.api`) and the problem
@@ -21,11 +23,11 @@ Maven:
 <dependency>
     <groupId>earth.exponential</groupId>
     <artifactId>exponentialcms-client-java</artifactId>
-    <version>0.0.1</version>
+    <version>0.0.2</version>
 </dependency>
 ```
 
-Gradle: `implementation("earth.exponential:exponentialcms-client-java:0.0.1")`.
+Gradle: `implementation("earth.exponential:exponentialcms-client-java:0.0.2")`.
 
 The same version is in [GitHub Packages](https://github.com/se7enxweb/exponentialcms-client-java/packages) and, with
 the jars and their checksums, on the [GitHub release](https://github.com/se7enxweb/exponentialcms-client-java/releases).
@@ -55,15 +57,23 @@ Every value is an immutable class with accessors named like the JSON properties 
 `BigDecimal`, lists are never `null`. Properties newer than this client are ignored, enumeration values newer than
 it read as `UNKNOWN`.
 
-The generated operations take every parameter of the contract: `client.contentApi()`, `client.contractApi()`,
-`client.classesApi()`. Each operation has four forms: the value (`getContent`), the whole answer
+The generated operations take every parameter of the contract, one class per tag of the contract under
+`client.apis()` (`apis().editorial()`, `apis().media()`, `apis().access()` ...; for short `client.contentApi()`,
+`client.contractApi()`, `client.classesApi()`): GET, POST, PUT, PATCH and DELETE. A JSON request body is a typed
+value (`EditorialApprovalCommentRequest` ...) whose `null` properties are not sent; list parameters are sent comma
+separated. Each operation has four forms: the value (`getContent`), the whole answer
 (`getContentWithResponse`), and both asynchronously (`getContentAsync`, `getContentWithResponseAsync`), returning a
 `CompletableFuture`. The optional parameters are a parameter object (`GetContentParams`, `ListChildrenParams` ...).
 
 ```java
 client.contentAsync(57).thenAccept(content -> System.out.println(content.name()));
 client.contentApi().listChildrenAsync(2, new ListChildrenParams().depth(2)).join();
+client.apis().editorial().editorialApprovalComment(12, new EditorialApprovalCommentRequest("Looks good"));
+client.apis().access().accessCheck(List.of("content/read", "content/edit"));
 ```
+
+`client.resolve(path)` sends the address as `urlAlias` and as the deprecated `path`: current kernels take
+`urlAlias`, older ones require `path`.
 
 A token (a personal API key `expk_...` or an OAuth2 access token), timeouts and an HTTP client of the application:
 
@@ -81,7 +91,7 @@ The client is thread safe; share one per API root.
 
 An answer that is not a success throws a subclass of `ExponentialProblemException`, one per problem response of the
 contract: `BadRequestException` (400), `UnauthorizedException` (401), `ForbiddenException` (403),
-`NotFoundException` (404), `TooManyRequestsException` (429). Another status (500, a proxy's 502) is
+`NotFoundException` (404), `TooManyRequestsException` (429). Another status (409, 422, 500, a proxy's 502) is
 `ExponentialProblemException` itself. Each carries the `status()`, the RFC 9457 `problem()` with its
 `problemCode()`, `title()`, `detail()` and `requestId()`, and `retryAfter()`. A server that cannot be reached, or an
 answer that is not the JSON the contract describes, throws `ExponentialApiException`. All are unchecked; the
@@ -99,7 +109,7 @@ try {
 
 ### Caching and drift
 
-`content`, `contentByRemoteId`, `location` and `resolvePath` take `ifNoneMatch` (the `etag()` of an earlier answer);
+Every cacheable GET takes `ifNoneMatch` (the `etag()` of an earlier answer);
 the answer is then `notModified()` when nothing changed (`client.contentIfChanged(57, etag)` for short).
 
 Every answer carries the server's schema hash (`ExponentialResponse#schemaHash()`, header `X-Exponential-Schema`);
@@ -127,9 +137,9 @@ the client, the generated `api`, `model` and `error` packages, and requires `jav
 
 ## Your own classes
 
-This client covers the kernel's core contract: the operations and value types every installation has. For your
-site's own content classes, generate from its document: `python3 scripts/generate.py site-openapi.json` with the
-document of `https://www.example.com/api/openapi.json`.
+This client covers the kernel's extended contract: the operations and value types of every kernel feature set. For
+your site's own content classes, generate from its document: `python3 scripts/generate.py site-openapi.json` with
+the document of `https://www.example.com/api/openapi.json`.
 
 ## Development
 
@@ -155,7 +165,7 @@ The same contract, generated for other platforms. The contract itself is describ
 - **Zig**: native client on std.http.Client and std.json for Zig 0.17 and 0.16. `zig fetch --save git+https://github.com/se7enxweb/exponentialcms-client-zig#v0.0.1` from [GitHub releases](https://github.com/se7enxweb/exponentialcms-client-zig/releases), source [exponentialcms-client-zig](https://github.com/se7enxweb/exponentialcms-client-zig).
 - **WebAssembly (WASI)**: WASI 0.2 component built from the Rust client on wasi-http, for wasmtime, jco (Node.js and browsers), Spin and wasmCloud. `wkg oci pull ghcr.io/se7enxweb/exponentialcms-client-wasm:0.0.1` from [GitHub Container Registry](https://github.com/se7enxweb/exponentialcms-client-wasm/pkgs/container/exponentialcms-client-wasm), source [exponentialcms-client-wasm](https://github.com/se7enxweb/exponentialcms-client-wasm).
 - **Kotlin and Java**: client for Android (API 24+) and the JVM (11+). `implementation("earth.exponential:exponentialcms-client:0.0.1")` from [Maven Central](https://central.sonatype.com/artifact/earth.exponential/exponentialcms-client), source [exponentialcms-client-kotlin](https://github.com/se7enxweb/exponentialcms-client-kotlin).
-- **Java** (this repo): pure Java client for Java 11+ on java.net.http and Jackson, synchronous and CompletableFuture, with a JPMS module. `implementation("earth.exponential:exponentialcms-client-java:0.0.1")` from [Maven Central](https://central.sonatype.com/artifact/earth.exponential/exponentialcms-client-java), source [exponentialcms-client-java](https://github.com/se7enxweb/exponentialcms-client-java).
+- **Java** (this repo): pure Java client for Java 11+ on java.net.http and Jackson, synchronous and CompletableFuture, with a JPMS module. `implementation("earth.exponential:exponentialcms-client-java:0.0.2")` from [Maven Central](https://central.sonatype.com/artifact/earth.exponential/exponentialcms-client-java), source [exponentialcms-client-java](https://github.com/se7enxweb/exponentialcms-client-java).
 - **Ruby**: client for Ruby 3.1+ on Faraday 2. `gem install exponentialcms-client` from [RubyGems](https://rubygems.org/gems/exponentialcms-client), source [exponentialcms-client-ruby](https://github.com/se7enxweb/exponentialcms-client-ruby).
 - **CFML**: components for Lucee 5.4 and 6, Adobe ColdFusion 2021 to 2025 and BoxLang on cfhttp, also a ColdBox and CommandBox module. Source on GitHub; the ForgeBox release is pending, source [exponentialcms-client-cfml](https://github.com/se7enxweb/exponentialcms-client-cfml).
 - **Elixir and Erlang**: client on Req and Finch with Telemetry events, and the module exponentialcms for Erlang and rebar3. `{:exponentialcms_client, "~> 0.0.1"}` from [Hex](https://hex.pm/packages/exponentialcms_client), source [exponentialcms-client-elixir](https://github.com/se7enxweb/exponentialcms-client-elixir).
@@ -245,7 +255,7 @@ The same contract, generated for other platforms. The contract itself is describ
 
 ## Versions
 
-The first version is 0.0.1 (`VERSION`, the same in `pom.xml`). A version is a tag `v<version>` on `main`; a
+The first version was 0.0.1; the current one is in `VERSION` (the same in `pom.xml`). A version is a tag `v<version>` on `main`; a
 published version is never changed or replaced. The release workflow and what it needs:
 [OWNER-CHECKLIST.md](OWNER-CHECKLIST.md).
 
